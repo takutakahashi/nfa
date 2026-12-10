@@ -1,6 +1,7 @@
 package networkfilter
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -26,9 +27,14 @@ type ControlServer struct {
 	store                  policy.Store
 	directAllowlistUpdater DirectAllowlistUpdater
 	dnsResolver            *DNSResolver
+	controlToken           string
 }
 
 func (c *ControlServer) SetDNSResolver(resolver *DNSResolver) { c.dnsResolver = resolver }
+
+// SetControlToken requires an exact Bearer token on every control API route.
+// An empty token preserves the unauthenticated behavior for local-only users.
+func (c *ControlServer) SetControlToken(token string) { c.controlToken = token }
 
 // NewControlServer creates a ControlServer that operates on the given proxy.
 func NewControlServer(proxy *Proxy, stores ...policy.Store) *ControlServer {
@@ -102,7 +108,18 @@ func (c *ControlServer) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.controlToken != "" {
+			provided := r.Header.Get("Authorization")
+			expected := "Bearer " + c.controlToken
+			if len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func newFilterFromPolicy(req policy.Policy) *Filter {

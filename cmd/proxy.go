@@ -39,6 +39,7 @@ Env vars:
   NETWORK_FILTER_ALLOWED_DOMAINS  comma-separated allowed domains (sets allowlist mode)
   NETWORK_FILTER_DENIED_DOMAINS   comma-separated denied domains  (sets denylist mode)
   NETWORK_FILTER_CONTROL_SOCKET   Unix domain socket path for the control API
+  NETWORK_FILTER_CONTROL_TOKEN    Bearer token required by the control API
   NETWORK_FILTER_LISTEN_ADDRESS   proxy listen address (default 127.0.0.1:3128)
   NETWORK_FILTER_UPSTREAM_PROXY   parent HTTP proxy URL for allowed outbound traffic
 
@@ -71,6 +72,8 @@ func init() {
 		"Unix domain socket path for the control API. Also via NETWORK_FILTER_CONTROL_SOCKET. When set, port 3129 is not used.")
 	proxyCmd.Flags().Uint32("control-socket-mode", 0o600,
 		"File mode for the control Unix socket")
+	proxyCmd.Flags().String("control-token", "",
+		"Bearer token required by the control API. Also via NETWORK_FILTER_CONTROL_TOKEN.")
 	proxyCmd.Flags().String("listen-address", "",
 		"TCP listen address for the forward proxy. Also via NETWORK_FILTER_LISTEN_ADDRESS. Defaults to 127.0.0.1:3128.")
 	proxyCmd.Flags().String("upstream-proxy", "",
@@ -112,6 +115,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	countModeFlag, _ := cmd.Flags().GetBool("count-mode")
 	controlSocketFlag, _ := cmd.Flags().GetString("control-socket")
 	controlSocketMode, _ := cmd.Flags().GetUint32("control-socket-mode")
+	controlTokenFlag, _ := cmd.Flags().GetString("control-token")
 	listenAddressFlag, _ := cmd.Flags().GetString("listen-address")
 	upstreamProxyFlag, _ := cmd.Flags().GetString("upstream-proxy")
 	policyStoreFile, _ := cmd.Flags().GetString("policy-store-file")
@@ -127,6 +131,10 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	controlSocket := strings.TrimSpace(os.Getenv("NETWORK_FILTER_CONTROL_SOCKET"))
 	if controlSocketFlag != "" {
 		controlSocket = strings.TrimSpace(controlSocketFlag)
+	}
+	controlToken := strings.TrimSpace(os.Getenv("NETWORK_FILTER_CONTROL_TOKEN"))
+	if controlTokenFlag != "" {
+		controlToken = strings.TrimSpace(controlTokenFlag)
 	}
 	listenAddress := strings.TrimSpace(os.Getenv("NETWORK_FILTER_LISTEN_ADDRESS"))
 	if listenAddressFlag != "" {
@@ -286,6 +294,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 		controlServer := networkfilter.NewControlServer(proxy, policyStore)
 		controlServer.SetDNSResolver(dnsResolver)
 		controlServer.SetDirectAllowlistUpdater(directAllowlistUpdater)
+		controlServer.SetControlToken(controlToken)
 		if err := controlServer.Run(controlLis); err != nil {
 			log.Printf("[nfa] control server error: %v", err)
 		}
