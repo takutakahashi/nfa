@@ -39,6 +39,7 @@ DNSMASQ_PID=$!
 nfa proxy \
   --with-setup \
   --allowed-domains allowed.example,tcp.example \
+  --control-token control-secret \
   --dns-upstream 127.0.0.1:1053 \
   >/tmp/nfa.log 2>&1 &
 NFA_PID=$!
@@ -49,6 +50,11 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 nc -z 127.0.0.1 3129 2>/dev/null || fail "nfa did not become ready"
+
+unauthorized_status=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3129/domains)
+[ "$unauthorized_status" = "401" ] || fail "control API without token returned $unauthorized_status"
+authorized_status=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer control-secret' http://127.0.0.1:3129/domains)
+[ "$authorized_status" = "200" ] || fail "control API with token returned $authorized_status"
 
 run_as_app() {
   su nobody -s /bin/sh -c "$1"
