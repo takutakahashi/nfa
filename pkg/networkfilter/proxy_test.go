@@ -9,33 +9,29 @@ import (
 	"net/url"
 	"testing"
 	"time"
-
-	"github.com/takutakahashi/nfa/pkg/policy"
 )
 
-func TestProxyCanaryExercisesEnforcedAndCountModePaths(t *testing.T) {
+func TestProxyCanaryReflectsActivePolicyWithoutJoiningIt(t *testing.T) {
+	const canary = "network-sandbox-canary.invalid"
 	for _, tc := range []struct {
-		name      string
-		countMode bool
-		want      int
+		name   string
+		filter *Filter
+		want   int
 	}{
-		{name: "enforced", want: http.StatusForbidden},
-		{name: "count-mode", countMode: true, want: http.StatusNoContent},
+		{name: "allowlist blocks canary", filter: NewAllowlistFilter([]string{"example.com"}), want: http.StatusForbidden},
+		{name: "allowlist permits canary", filter: NewAllowlistFilter([]string{canary}), want: http.StatusNoContent},
+		{name: "denylist permits canary", filter: NewFilter([]string{"bad.example"}), want: http.StatusNoContent},
+		{name: "denylist blocks canary", filter: NewFilter([]string{canary}), want: http.StatusForbidden},
+		{name: "count mode passes blocked canary", filter: NewCountAllowlistFilter(nil), want: http.StatusNoContent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var filter *Filter
-			if tc.countMode {
-				filter = NewCountAllowlistFilter(nil)
-			} else {
-				filter = NewAllowlistFilter(nil)
-			}
-			filter.SetCanaryDomain(policy.CanaryDomain)
-			proxy := NewProxy(filter, true)
+			proxy := NewProxy(tc.filter, true)
+			proxy.SetCanaryDomain(canary)
 			client, server := net.Pipe()
 			defer client.Close()
 			go proxy.handle(server)
 
-			_, _ = fmt.Fprintf(client, "GET http://%s/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", policy.CanaryDomain, policy.CanaryDomain)
+			_, _ = fmt.Fprintf(client, "GET http://%s/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", canary, canary)
 			resp, err := http.ReadResponse(bufio.NewReader(client), nil)
 			if err != nil {
 				t.Fatalf("ReadResponse: %v", err)

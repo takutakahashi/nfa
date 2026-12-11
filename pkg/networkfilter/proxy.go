@@ -74,6 +74,17 @@ type Proxy struct {
 	policyActive     atomic.Bool
 	log              domainLog
 	upstreamProxy    *url.URL
+	canaryDomain     string
+}
+
+// SetCanaryDomain configures a synthetic destination that is answered locally
+// after the active policy has classified it. It does not alter policy results.
+func (p *Proxy) SetCanaryDomain(domain string) {
+	p.canaryDomain = normalizeHost(domain)
+}
+
+func (p *Proxy) isCanary(host string) bool {
+	return p.canaryDomain != "" && normalizeHost(host) == p.canaryDomain
 }
 
 // NewProxy creates a Proxy with the given filter.
@@ -240,9 +251,9 @@ func (p *Proxy) handleHTTP(conn net.Conn, br *bufio.Reader, req *http.Request) {
 			return
 		}
 
-		// The reserved canary never leaves the Pod. Reaching this response proves
-		// count mode allowed a request that the active filter classified blocked.
-		if f.IsCanary(host) {
+		// A configured canary never leaves the Pod, but its 403/204 result still
+		// comes from the active policy's ordinary classification above.
+		if p.isCanary(host) {
 			resp := &http.Response{
 				Status: "204 No Content", StatusCode: http.StatusNoContent,
 				Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,

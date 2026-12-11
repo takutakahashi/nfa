@@ -53,6 +53,13 @@ func TestProxyCommandHasUpstreamProxyFlag(t *testing.T) {
 	}
 }
 
+func TestProxyCommandHasCanaryDomainFlag(t *testing.T) {
+	flag := proxyCmd.Flags().Lookup("canary-domain")
+	if flag == nil {
+		t.Fatal("proxy --canary-domain flag is not registered")
+	}
+}
+
 func TestProxyCommandHasListenAddressFlag(t *testing.T) {
 	flag := proxyCmd.Flags().Lookup("listen-address")
 	if flag == nil {

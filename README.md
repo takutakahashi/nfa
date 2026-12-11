@@ -39,11 +39,12 @@ nfa proxy --policy-store-file config.yaml
 updated only after the policy file is written successfully.
 
 Successful `POST /policy` responses are JSON and include a SHA-256
-`fingerprint` of the accepted policy. A caller may also set
-`"canary_domain":"network-sandbox-canary.invalid"`; the proxy always classifies
-that reserved host as blocked and answers it locally after policy evaluation.
-An HTTP request through the proxy therefore returns `403` in enforced mode and
-`204` in count mode, without depending on an external service.
+`fingerprint` of the accepted policy. Configure a synthetic probe separately at
+proxy startup with `--canary-domain network-sandbox-canary.invalid` (or
+`NETWORK_FILTER_CANARY_DOMAIN`). The host is answered locally only after the
+active policy classifies it: a blocked probe returns `403`, while an allowed or
+count-mode probe returns `204`. The canary is not part of the policy payload or
+its fingerprint, so an unintended policy can change the observed result.
 
 ## Chaining to an upstream HTTP proxy
 

@@ -75,12 +75,10 @@ func (c *ControlServer) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /policy", func(w http.ResponseWriter, r *http.Request) {
 		var pol policy.Policy
-		if err := json.NewDecoder(r.Body).Decode(&pol); err != nil {
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&pol); err != nil {
 			http.Error(w, fmt.Sprintf("decode policy: %v", err), http.StatusBadRequest)
-			return
-		}
-		if pol.CanaryDomain != "" && pol.CanaryDomain != policy.CanaryDomain {
-			http.Error(w, "unsupported canary domain", http.StatusBadRequest)
 			return
 		}
 		if c.store != nil {
@@ -102,8 +100,7 @@ func (c *ControlServer) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(policy.ApplyResponse{
-			Fingerprint:  policy.Fingerprint(pol),
-			CanaryDomain: pol.CanaryDomain,
+			Fingerprint: policy.Fingerprint(pol),
 		})
 	})
 	mux.HandleFunc("GET /domains", func(w http.ResponseWriter, _ *http.Request) {
@@ -151,6 +148,5 @@ func newFilterFromPolicy(req policy.Policy) *Filter {
 			filter = NewAllowlistFilter(nil)
 		}
 	}
-	filter.SetCanaryDomain(req.CanaryDomain)
 	return filter
 }

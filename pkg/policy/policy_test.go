@@ -3,13 +3,12 @@ package policy
 import "testing"
 
 func TestFingerprintDistinguishesEveryAppliedField(t *testing.T) {
-	base := Policy{Allowed: []string{"example.com"}, CanaryDomain: CanaryDomain}
+	base := Policy{Allowed: []string{"example.com"}}
 	baseFingerprint := Fingerprint(base)
 	for name, changed := range map[string]Policy{
-		"allowed":    {Allowed: []string{"other.example"}, CanaryDomain: CanaryDomain},
-		"denied":     {Allowed: []string{"example.com"}, Denied: []string{"bad.example"}, CanaryDomain: CanaryDomain},
-		"count-mode": {Allowed: []string{"example.com"}, CountMode: true, CanaryDomain: CanaryDomain},
-		"canary":     {Allowed: []string{"example.com"}},
+		"allowed":    {Allowed: []string{"other.example"}},
+		"denied":     {Allowed: []string{"example.com"}, Denied: []string{"bad.example"}},
+		"count-mode": {Allowed: []string{"example.com"}, CountMode: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if Fingerprint(changed) == baseFingerprint {
@@ -20,8 +19,8 @@ func TestFingerprintDistinguishesEveryAppliedField(t *testing.T) {
 }
 
 func TestFingerprintWireContract(t *testing.T) {
-	pol := Policy{Allowed: []string{"example.com"}, CountMode: true, CanaryDomain: CanaryDomain}
-	const want = "sha256:8aaafa2692bf8f153946b1e82049c8a60041925ecf2b4509620ccce26e3e48c7"
+	pol := Policy{Allowed: []string{"example.com"}, CountMode: true}
+	const want = "sha256:5f4c90061680729e96aa7acb7122c385fa20fc54b03a35d166d87bfa9ad45b4c"
 	if got := Fingerprint(pol); got != want {
 		t.Fatalf("fingerprint = %q, want %q", got, want)
 	}
