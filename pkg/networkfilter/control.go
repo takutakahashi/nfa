@@ -79,6 +79,10 @@ func (c *ControlServer) Handler() http.Handler {
 			http.Error(w, fmt.Sprintf("decode policy: %v", err), http.StatusBadRequest)
 			return
 		}
+		if pol.CanaryDomain != "" && pol.CanaryDomain != policy.CanaryDomain {
+			http.Error(w, "unsupported canary domain", http.StatusBadRequest)
+			return
+		}
 		if c.store != nil {
 			if err := c.store.Save(pol); err != nil {
 				http.Error(w, fmt.Sprintf("persist policy: %v", err), http.StatusInternalServerError)
@@ -96,8 +100,11 @@ func (c *ControlServer) Handler() http.Handler {
 		if c.dnsResolver != nil {
 			c.dnsResolver.SetPolicy(filter)
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprintln(w, "policy configured")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(policy.ApplyResponse{
+			Fingerprint:  policy.Fingerprint(pol),
+			CanaryDomain: pol.CanaryDomain,
+		})
 	})
 	mux.HandleFunc("GET /domains", func(w http.ResponseWriter, _ *http.Request) {
 		allowed, denied := c.proxy.log.snapshot()
@@ -123,21 +130,27 @@ func (c *ControlServer) Handler() http.Handler {
 }
 
 func newFilterFromPolicy(req policy.Policy) *Filter {
+	var filter *Filter
 	switch {
 	case len(req.Allowed) > 0:
 		if req.CountMode {
-			return NewCountAllowlistFilter(req.Allowed)
+			filter = NewCountAllowlistFilter(req.Allowed)
+		} else {
+			filter = NewAllowlistFilter(req.Allowed)
 		}
-		return NewAllowlistFilter(req.Allowed)
 	case len(req.Denied) > 0:
 		if req.CountMode {
-			return NewCountFilter(req.Denied)
+			filter = NewCountFilter(req.Denied)
+		} else {
+			filter = NewFilter(req.Denied)
 		}
-		return NewFilter(req.Denied)
 	default:
 		if req.CountMode {
-			return NewCountAllowlistFilter(nil)
+			filter = NewCountAllowlistFilter(nil)
+		} else {
+			filter = NewAllowlistFilter(nil)
 		}
-		return NewAllowlistFilter(nil)
 	}
+	filter.SetCanaryDomain(req.CanaryDomain)
+	return filter
 }

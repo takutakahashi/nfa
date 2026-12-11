@@ -27,6 +27,7 @@ type Filter struct {
 	allowedDomains []string
 	allowlistMode  bool
 	countMode      bool // when true, log would-be-blocked domains but don't reject traffic
+	canaryDomain   string
 }
 
 func normalize(domains []string) []string {
@@ -85,6 +86,9 @@ func (r FilterResult) String() string {
 // Check returns the FilterResult for the given host.
 func (f *Filter) Check(host string) FilterResult {
 	h := normalizeHost(host)
+	if f.canaryDomain != "" && h == f.canaryDomain {
+		return FilterResultBlocked
+	}
 	if net.ParseIP(h) != nil {
 		if f.allowlistMode {
 			for _, allowed := range f.allowedDomains {
@@ -117,6 +121,17 @@ func (f *Filter) Check(host string) FilterResult {
 		}
 	}
 	return FilterResultAllowed
+}
+
+// SetCanaryDomain installs a destination that is always classified as blocked,
+// independently of allowlist/denylist patterns. Count mode still permits it.
+func (f *Filter) SetCanaryDomain(domain string) {
+	f.canaryDomain = normalizeHost(domain)
+}
+
+// IsCanary reports whether host is the configured synthetic probe target.
+func (f *Filter) IsCanary(host string) bool {
+	return f.canaryDomain != "" && normalizeHost(host) == f.canaryDomain
 }
 
 func normalizeHost(host string) string {

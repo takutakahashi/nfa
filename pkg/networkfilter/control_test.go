@@ -189,6 +189,49 @@ func TestControlPolicyUpdatesActiveFilter(t *testing.T) {
 	}
 }
 
+func TestControlPolicyReturnsAppliedFingerprintAndInstallsCanary(t *testing.T) {
+	proxy := NewProxy(NewFilter(nil), true)
+	handler := newControlHandler(proxy)
+	pol := policy.Policy{
+		Allowed: []string{"example.com"}, CountMode: true,
+		CanaryDomain: policy.CanaryDomain,
+	}
+	body, err := json.Marshal(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/policy", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var got policy.ApplyResponse
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got.Fingerprint != policy.Fingerprint(pol) {
+		t.Fatalf("fingerprint = %q, want %q", got.Fingerprint, policy.Fingerprint(pol))
+	}
+	if got.CanaryDomain != policy.CanaryDomain {
+		t.Fatalf("canary_domain = %q", got.CanaryDomain)
+	}
+	if result := proxy.effectiveFilter().Check(policy.CanaryDomain); result != FilterResultBlocked {
+		t.Fatalf("canary result = %s, want blocked", result)
+	}
+}
+
+func TestControlPolicyRejectsUnknownCanaryDomain(t *testing.T) {
+	proxy := NewProxy(NewFilter(nil), true)
+	handler := newControlHandler(proxy)
+	req := httptest.NewRequest(http.MethodPost, "/policy", strings.NewReader(`{"canary_domain":"attacker.example"}`))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
+	}
+}
+
 func TestControlPolicyUpdatesDirectAllowlist(t *testing.T) {
 	proxy := NewProxy(NewFilter(nil), true)
 	updater := &recordingDirectAllowlistUpdater{}

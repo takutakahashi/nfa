@@ -9,7 +9,44 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/takutakahashi/nfa/pkg/policy"
 )
+
+func TestProxyCanaryExercisesEnforcedAndCountModePaths(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		countMode bool
+		want      int
+	}{
+		{name: "enforced", want: http.StatusForbidden},
+		{name: "count-mode", countMode: true, want: http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var filter *Filter
+			if tc.countMode {
+				filter = NewCountAllowlistFilter(nil)
+			} else {
+				filter = NewAllowlistFilter(nil)
+			}
+			filter.SetCanaryDomain(policy.CanaryDomain)
+			proxy := NewProxy(filter, true)
+			client, server := net.Pipe()
+			defer client.Close()
+			go proxy.handle(server)
+
+			_, _ = fmt.Fprintf(client, "GET http://%s/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", policy.CanaryDomain, policy.CanaryDomain)
+			resp, err := http.ReadResponse(bufio.NewReader(client), nil)
+			if err != nil {
+				t.Fatalf("ReadResponse: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}
 
 func TestProxyBlocksIPLiteralHTTPHost(t *testing.T) {
 	proxy := NewProxy(NewAllowlistFilter([]string{"example.com"}), true)

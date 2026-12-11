@@ -240,6 +240,19 @@ func (p *Proxy) handleHTTP(conn net.Conn, br *bufio.Reader, req *http.Request) {
 			return
 		}
 
+		// The reserved canary never leaves the Pod. Reaching this response proves
+		// count mode allowed a request that the active filter classified blocked.
+		if f.IsCanary(host) {
+			resp := &http.Response{
+				Status: "204 No Content", StatusCode: http.StatusNoContent,
+				Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+				Header: http.Header{"Connection": []string{"close"}},
+				Body:   io.NopCloser(strings.NewReader("")),
+			}
+			_ = resp.Write(conn)
+			return
+		}
+
 		if req.URL.Scheme == "" {
 			req.URL.Scheme = "http"
 		}
