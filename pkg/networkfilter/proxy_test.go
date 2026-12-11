@@ -11,6 +11,39 @@ import (
 	"time"
 )
 
+func TestProxyCanaryReflectsActivePolicyWithoutJoiningIt(t *testing.T) {
+	const canary = "network-sandbox-canary.invalid"
+	for _, tc := range []struct {
+		name   string
+		filter *Filter
+		want   int
+	}{
+		{name: "allowlist blocks canary", filter: NewAllowlistFilter([]string{"example.com"}), want: http.StatusForbidden},
+		{name: "allowlist permits canary", filter: NewAllowlistFilter([]string{canary}), want: http.StatusNoContent},
+		{name: "denylist permits canary", filter: NewFilter([]string{"bad.example"}), want: http.StatusNoContent},
+		{name: "denylist blocks canary", filter: NewFilter([]string{canary}), want: http.StatusForbidden},
+		{name: "count mode passes blocked canary", filter: NewCountAllowlistFilter(nil), want: http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := NewProxy(tc.filter, true)
+			proxy.SetCanaryDomain(canary)
+			client, server := net.Pipe()
+			defer client.Close()
+			go proxy.handle(server)
+
+			_, _ = fmt.Fprintf(client, "GET http://%s/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", canary, canary)
+			resp, err := http.ReadResponse(bufio.NewReader(client), nil)
+			if err != nil {
+				t.Fatalf("ReadResponse: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
 func TestProxyBlocksIPLiteralHTTPHost(t *testing.T) {
 	proxy := NewProxy(NewAllowlistFilter([]string{"example.com"}), true)
 	client, server := net.Pipe()

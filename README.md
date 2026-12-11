@@ -38,6 +38,14 @@ nfa proxy --policy-store-file config.yaml
 `--config` is used as the persistence file if present. The runtime policy is
 updated only after the policy file is written successfully.
 
+Successful `POST /policy` responses are JSON and include a SHA-256
+`fingerprint` of the accepted policy. Configure a synthetic probe separately at
+proxy startup with `--canary-domain network-sandbox-canary.invalid` (or
+`NETWORK_FILTER_CANARY_DOMAIN`). The host is answered locally only after the
+active policy classifies it: a blocked probe returns `403`, while an allowed or
+count-mode probe returns `204`. The canary is not part of the policy payload or
+its fingerprint, so an unintended policy can change the observed result.
+
 ## Chaining to an upstream HTTP proxy
 
 To make nfa forward allowed outbound traffic through another HTTP proxy, start

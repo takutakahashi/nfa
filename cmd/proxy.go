@@ -39,8 +39,10 @@ Env vars:
   NETWORK_FILTER_ALLOWED_DOMAINS  comma-separated allowed domains (sets allowlist mode)
   NETWORK_FILTER_DENIED_DOMAINS   comma-separated denied domains  (sets denylist mode)
   NETWORK_FILTER_CONTROL_SOCKET   Unix domain socket path for the control API
+  NETWORK_FILTER_CONTROL_TOKEN    Bearer token required by the control API
   NETWORK_FILTER_LISTEN_ADDRESS   proxy listen address (default 127.0.0.1:3128)
   NETWORK_FILTER_UPSTREAM_PROXY   parent HTTP proxy URL for allowed outbound traffic
+  NETWORK_FILTER_CANARY_DOMAIN    synthetic probe host answered locally after policy evaluation
 
 A single listener on port 3128 handles:
   - HTTP CONNECT tunnels  (proxy-aware HTTPS via HTTP_PROXY/HTTPS_PROXY)
@@ -71,10 +73,14 @@ func init() {
 		"Unix domain socket path for the control API. Also via NETWORK_FILTER_CONTROL_SOCKET. When set, port 3129 is not used.")
 	proxyCmd.Flags().Uint32("control-socket-mode", 0o600,
 		"File mode for the control Unix socket")
+	proxyCmd.Flags().String("control-token", "",
+		"Bearer token required by the control API. Also via NETWORK_FILTER_CONTROL_TOKEN.")
 	proxyCmd.Flags().String("listen-address", "",
 		"TCP listen address for the forward proxy. Also via NETWORK_FILTER_LISTEN_ADDRESS. Defaults to 127.0.0.1:3128.")
 	proxyCmd.Flags().String("upstream-proxy", "",
 		"Parent HTTP proxy URL for allowed outbound traffic. Also via NETWORK_FILTER_UPSTREAM_PROXY.")
+	proxyCmd.Flags().String("canary-domain", "",
+		"Synthetic probe host answered locally after normal policy evaluation. Also via NETWORK_FILTER_CANARY_DOMAIN.")
 	proxyCmd.Flags().String("policy-store-file", "",
 		"Path to YAML config file where POST /policy persists policy. Defaults to --config when set.")
 	proxyCmd.Flags().Bool("with-setup", false,
@@ -112,8 +118,10 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	countModeFlag, _ := cmd.Flags().GetBool("count-mode")
 	controlSocketFlag, _ := cmd.Flags().GetString("control-socket")
 	controlSocketMode, _ := cmd.Flags().GetUint32("control-socket-mode")
+	controlTokenFlag, _ := cmd.Flags().GetString("control-token")
 	listenAddressFlag, _ := cmd.Flags().GetString("listen-address")
 	upstreamProxyFlag, _ := cmd.Flags().GetString("upstream-proxy")
+	canaryDomainFlag, _ := cmd.Flags().GetString("canary-domain")
 	policyStoreFile, _ := cmd.Flags().GetString("policy-store-file")
 	withSetup, _ := cmd.Flags().GetBool("with-setup")
 	dnsEnabled, _ := cmd.Flags().GetBool("dns")
@@ -128,6 +136,10 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	if controlSocketFlag != "" {
 		controlSocket = strings.TrimSpace(controlSocketFlag)
 	}
+	controlToken := strings.TrimSpace(os.Getenv("NETWORK_FILTER_CONTROL_TOKEN"))
+	if controlTokenFlag != "" {
+		controlToken = strings.TrimSpace(controlTokenFlag)
+	}
 	listenAddress := strings.TrimSpace(os.Getenv("NETWORK_FILTER_LISTEN_ADDRESS"))
 	if listenAddressFlag != "" {
 		listenAddress = strings.TrimSpace(listenAddressFlag)
@@ -138,6 +150,10 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	upstreamProxyURL := strings.TrimSpace(os.Getenv("NETWORK_FILTER_UPSTREAM_PROXY"))
 	if upstreamProxyFlag != "" {
 		upstreamProxyURL = strings.TrimSpace(upstreamProxyFlag)
+	}
+	canaryDomain := strings.TrimSpace(os.Getenv("NETWORK_FILTER_CANARY_DOMAIN"))
+	if canaryDomainFlag != "" {
+		canaryDomain = strings.TrimSpace(canaryDomainFlag)
 	}
 
 	// Merge config file values when no CLI/env override was given.
@@ -220,6 +236,10 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	}
 
 	proxy := networkfilter.NewProxy(filter, !deferredPolicy)
+	proxy.SetCanaryDomain(canaryDomain)
+	if canaryDomain != "" {
+		log.Printf("[nfa] canary domain: %s", canaryDomain)
+	}
 	var dnsResolver *networkfilter.DNSResolver
 	if dnsEnabled {
 		dnsCfg := networkfilter.DefaultDNSResolverConfig()
@@ -286,6 +306,7 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 		controlServer := networkfilter.NewControlServer(proxy, policyStore)
 		controlServer.SetDNSResolver(dnsResolver)
 		controlServer.SetDirectAllowlistUpdater(directAllowlistUpdater)
+		controlServer.SetControlToken(controlToken)
 		if err := controlServer.Run(controlLis); err != nil {
 			log.Printf("[nfa] control server error: %v", err)
 		}

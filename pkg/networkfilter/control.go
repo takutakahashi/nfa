@@ -1,6 +1,7 @@
 package networkfilter
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -26,9 +27,14 @@ type ControlServer struct {
 	store                  policy.Store
 	directAllowlistUpdater DirectAllowlistUpdater
 	dnsResolver            *DNSResolver
+	controlToken           string
 }
 
 func (c *ControlServer) SetDNSResolver(resolver *DNSResolver) { c.dnsResolver = resolver }
+
+// SetControlToken requires an exact Bearer token on every control API route.
+// An empty token preserves the unauthenticated behavior for local-only users.
+func (c *ControlServer) SetControlToken(token string) { c.controlToken = token }
 
 // NewControlServer creates a ControlServer that operates on the given proxy.
 func NewControlServer(proxy *Proxy, stores ...policy.Store) *ControlServer {
@@ -69,7 +75,9 @@ func (c *ControlServer) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /policy", func(w http.ResponseWriter, r *http.Request) {
 		var pol policy.Policy
-		if err := json.NewDecoder(r.Body).Decode(&pol); err != nil {
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&pol); err != nil {
 			http.Error(w, fmt.Sprintf("decode policy: %v", err), http.StatusBadRequest)
 			return
 		}
@@ -90,8 +98,10 @@ func (c *ControlServer) Handler() http.Handler {
 		if c.dnsResolver != nil {
 			c.dnsResolver.SetPolicy(filter)
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprintln(w, "policy configured")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(policy.ApplyResponse{
+			Fingerprint: policy.Fingerprint(pol),
+		})
 	})
 	mux.HandleFunc("GET /domains", func(w http.ResponseWriter, _ *http.Request) {
 		allowed, denied := c.proxy.log.snapshot()
@@ -102,25 +112,41 @@ func (c *ControlServer) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.controlToken != "" {
+			provided := r.Header.Get("Authorization")
+			expected := "Bearer " + c.controlToken
+			if len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func newFilterFromPolicy(req policy.Policy) *Filter {
+	var filter *Filter
 	switch {
 	case len(req.Allowed) > 0:
 		if req.CountMode {
-			return NewCountAllowlistFilter(req.Allowed)
+			filter = NewCountAllowlistFilter(req.Allowed)
+		} else {
+			filter = NewAllowlistFilter(req.Allowed)
 		}
-		return NewAllowlistFilter(req.Allowed)
 	case len(req.Denied) > 0:
 		if req.CountMode {
-			return NewCountFilter(req.Denied)
+			filter = NewCountFilter(req.Denied)
+		} else {
+			filter = NewFilter(req.Denied)
 		}
-		return NewFilter(req.Denied)
 	default:
 		if req.CountMode {
-			return NewCountAllowlistFilter(nil)
+			filter = NewCountAllowlistFilter(nil)
+		} else {
+			filter = NewAllowlistFilter(nil)
 		}
-		return NewAllowlistFilter(nil)
 	}
+	return filter
 }

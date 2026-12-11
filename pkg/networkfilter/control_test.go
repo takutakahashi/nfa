@@ -75,6 +75,34 @@ func TestControlDomainsEmptyBeforeTraffic(t *testing.T) {
 	}
 }
 
+func TestControlAPIRequiresConfiguredBearerToken(t *testing.T) {
+	proxy := NewProxy(NewAllowlistFilter([]string{"example.com"}), true)
+	control := NewControlServer(proxy)
+	control.SetControlToken("control-secret")
+	handler := control.Handler()
+
+	for _, authorization := range []string{"", "Bearer wrong-secret"} {
+		req := httptest.NewRequest(http.MethodGet, "/domains", nil)
+		req.Header.Set("Authorization", authorization)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("Authorization %q status = %d, want 401", authorization, w.Code)
+		}
+		if got := w.Header().Get("WWW-Authenticate"); got != "Bearer" {
+			t.Fatalf("WWW-Authenticate = %q, want Bearer", got)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/domains", nil)
+	req.Header.Set("Authorization", "Bearer control-secret")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("authorized status = %d, want 200", w.Code)
+	}
+}
+
 func TestControlDomainsRecordsAllowed(t *testing.T) {
 	proxy := NewProxy(NewAllowlistFilter([]string{"example.com", "*.trusted.io"}), true)
 	handler := newControlHandler(proxy)
@@ -158,6 +186,42 @@ func TestControlPolicyUpdatesActiveFilter(t *testing.T) {
 	}
 	if got := filter.Check("blocked.example.net"); got != FilterResultBlocked {
 		t.Fatalf("Check(blocked.example.net) = %s, want blocked", got)
+	}
+}
+
+func TestControlPolicyReturnsAppliedFingerprintWithoutCanaryMetadata(t *testing.T) {
+	proxy := NewProxy(NewFilter(nil), true)
+	handler := newControlHandler(proxy)
+	pol := policy.Policy{
+		Allowed: []string{"example.com"}, CountMode: true,
+	}
+	body, err := json.Marshal(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/policy", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var got policy.ApplyResponse
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got.Fingerprint != policy.Fingerprint(pol) {
+		t.Fatalf("fingerprint = %q, want %q", got.Fingerprint, policy.Fingerprint(pol))
+	}
+}
+
+func TestControlPolicyRejectsCanaryDomainFromPolicy(t *testing.T) {
+	proxy := NewProxy(NewFilter(nil), true)
+	handler := newControlHandler(proxy)
+	req := httptest.NewRequest(http.MethodPost, "/policy", strings.NewReader(`{"canary_domain":"attacker.example"}`))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
 	}
 }
 

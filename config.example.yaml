@@ -41,6 +41,9 @@ filter:
 # When set, the control API listens only on this socket and does not bind
 # localhost:3129. Can also be set via --control-socket or
 # NETWORK_FILTER_CONTROL_SOCKET.
+# Set NETWORK_FILTER_CONTROL_TOKEN (or --control-token) when the control
+# listener is reachable by an untrusted workload. Every control route then
+# requires an exact Authorization: Bearer <token> header.
 # controlSocket: "/tmp/nfa-control.sock"
 
 # upstreamProxy: optional parent HTTP proxy URL. When set, allowed outbound
