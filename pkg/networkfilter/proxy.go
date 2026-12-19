@@ -229,7 +229,7 @@ func (p *Proxy) handleHTTP(conn net.Conn, br *bufio.Reader, req *http.Request) {
 		}
 
 		f := p.effectiveFilter()
-		result := f.Check(host)
+		result := f.CheckHTTP(host, req.URL)
 		p.log.record(host, result)
 		if result == FilterResultBlocked && f.IsCountMode() {
 			log.Printf("[nfa] HTTP count-blocked (passed through): %s", host)

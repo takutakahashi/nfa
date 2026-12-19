@@ -1,6 +1,32 @@
 package networkfilter
 
-import "testing"
+import (
+	"net/url"
+	"testing"
+)
+
+func TestPathAllowlistHostChecks(t *testing.T) {
+	f := NewAllowlistFilter([]string{"*.Example.com/API", "api.openai.com/API", "all.example.com", "192.0.2.0/24"})
+	for _, host := range []string{"sub.example.com", "api.openai.com"} {
+		if got := f.CheckDNS(host); got != FilterResultAllowed {
+			t.Errorf("CheckDNS(%q) = %v, want allowed", host, got)
+		}
+		if got := f.Check(host); got != FilterResultBlocked {
+			t.Errorf("Check(%q) = %v, want blocked", host, got)
+		}
+		if got := f.CheckHTTP(host, &url.URL{Path: "/API/items"}); got != FilterResultAllowed {
+			t.Errorf("CheckHTTP(%q, /API/items) = %v, want allowed", host, got)
+		}
+		if got := f.CheckHTTP(host, &url.URL{Path: "/other"}); got != FilterResultBlocked {
+			t.Errorf("CheckHTTP(%q, /other) = %v, want blocked", host, got)
+		}
+	}
+	for _, host := range []string{"all.example.com", "192.0.2.10"} {
+		if got := f.Check(host); got != FilterResultAllowed {
+			t.Errorf("Check(%q) = %v, want allowed", host, got)
+		}
+	}
+}
 
 func TestFilterIsDenied(t *testing.T) {
 	f := NewFilter([]string{"bad.com", "*.evil.org", "exact.io"})

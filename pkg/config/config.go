@@ -43,6 +43,7 @@ type FilterConfig struct {
 
 	// Domains is the list of domain patterns for the chosen mode.
 	// Supports leading wildcard (*.example.com) and middle wildcard (prefix.*.example.com).
+	// In allowlist mode, a host pattern may also include an HTTP path prefix.
 	Domains []string `yaml:"domains"`
 }
 

@@ -2,6 +2,8 @@ package networkfilter
 
 import (
 	"net"
+	"net/url"
+	"path"
 	"strings"
 )
 
@@ -21,10 +23,12 @@ var bypassDomains = normalize([]string{
 	"bedrock-mantle.*.api.aws",
 })
 
-// Filter decides whether a given host should be blocked.
+// Filter decides whether a destination should be blocked.
 type Filter struct {
 	deniedDomains  []string
 	allowedDomains []string
+	allowedPaths   []pathRule
+	allowedEntries []string
 	allowlistMode  bool
 	countMode      bool // when true, log would-be-blocked domains but don't reject traffic
 }
@@ -47,7 +51,26 @@ func NewFilter(deniedDomains []string) *Filter {
 
 // NewAllowlistFilter creates an allowlist filter: only listed domains are permitted.
 func NewAllowlistFilter(allowedDomains []string) *Filter {
-	return &Filter{allowedDomains: normalize(allowedDomains), allowlistMode: true}
+	f := &Filter{allowlistMode: true}
+	for _, entry := range allowedDomains {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		host, suffix, scoped := strings.Cut(entry, "/")
+		// Keep CIDRs as host rules.
+		if _, _, err := net.ParseCIDR(entry); !scoped || err == nil {
+			entry = strings.ToLower(entry)
+			f.allowedEntries = append(f.allowedEntries, entry)
+			f.allowedDomains = append(f.allowedDomains, entry)
+			continue
+		}
+		f.allowedEntries = append(f.allowedEntries, strings.ToLower(host)+"/"+suffix)
+		f.allowedPaths = append(f.allowedPaths, pathRule{
+			host: normalizeHost(host), prefix: cleanHTTPPath("/" + suffix),
+		})
+	}
+	return f
 }
 
 // NewCountFilter creates a count-mode denylist filter: would-be-blocked domains are
@@ -59,7 +82,9 @@ func NewCountFilter(deniedDomains []string) *Filter {
 // NewCountAllowlistFilter creates a count-mode allowlist filter: would-be-blocked
 // domains are logged but traffic is not rejected.
 func NewCountAllowlistFilter(allowedDomains []string) *Filter {
-	return &Filter{allowedDomains: normalize(allowedDomains), allowlistMode: true, countMode: true}
+	f := NewAllowlistFilter(allowedDomains)
+	f.countMode = true
+	return f
 }
 
 // FilterResult describes the outcome of a filter check.
@@ -82,23 +107,52 @@ func (r FilterResult) String() string {
 	}
 }
 
-// Check returns the FilterResult for the given host.
+type pathRule struct {
+	host   string
+	prefix string
+}
+
+// Check classifies traffic for which the proxy cannot see an HTTP path.
 func (f *Filter) Check(host string) FilterResult {
-	h := normalizeHost(host)
-	if net.ParseIP(h) != nil {
-		if f.allowlistMode {
-			for _, allowed := range f.allowedDomains {
-				if matchAllowedHost(h, allowed) {
-					return FilterResultAllowed
-				}
-			}
+	return f.check(host, "", false)
+}
+
+// CheckHTTP classifies a request using its visible HTTP path.
+func (f *Filter) CheckHTTP(host string, target *url.URL) FilterResult {
+	requestPath := ""
+	if target.Opaque == "" {
+		escaped := strings.ToLower(target.EscapedPath())
+		if !strings.Contains(escaped, "%2f") {
+			requestPath = cleanHTTPPath(target.Path)
 		}
-		return FilterResultBlocked
+	}
+	return f.check(host, requestPath, false)
+}
+
+// CheckDNS permits resolution for path-scoped hosts so clients can reach the
+// HTTP proxy through a transparent redirect.
+func (f *Filter) CheckDNS(host string) FilterResult {
+	return f.check(host, "", true)
+}
+
+func (f *Filter) check(host, requestPath string, dns bool) FilterResult {
+	h := normalizeHost(host)
+	scoped := false
+	for _, rule := range f.allowedPaths {
+		if !matchAllowedHost(h, rule.host) {
+			continue
+		}
+		scoped = true
+		if rule.prefix != "" && (dns || matchesPath(requestPath, rule.prefix)) {
+			return FilterResultAllowed
+		}
 	}
 
-	for _, bypass := range bypassDomains {
-		if matchDomain(h, bypass) {
-			return FilterResultBypassed
+	if !scoped && net.ParseIP(h) == nil {
+		for _, bypass := range bypassDomains {
+			if matchDomain(h, bypass) {
+				return FilterResultBypassed
+			}
 		}
 	}
 
@@ -111,12 +165,41 @@ func (f *Filter) Check(host string) FilterResult {
 		return FilterResultBlocked
 	}
 
+	if net.ParseIP(h) != nil {
+		return FilterResultBlocked
+	}
 	for _, denied := range f.deniedDomains {
 		if matchDomain(h, denied) {
 			return FilterResultBlocked
 		}
 	}
 	return FilterResultAllowed
+}
+
+// Reject paths whose interpretation can change when an upstream decodes or
+// normalizes them. An empty URL path is sent upstream as "/".
+func cleanHTTPPath(value string) string {
+	if value == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\\%;?#") {
+		return ""
+	}
+	for _, char := range value {
+		if char < ' ' || char == 0x7f {
+			return ""
+		}
+	}
+	cleaned := path.Clean(value)
+	if value != cleaned && (cleaned == "/" || value != cleaned+"/") {
+		return ""
+	}
+	return cleaned
+}
+
+func matchesPath(requestPath, prefix string) bool {
+	return requestPath != "" && (prefix == "/" || requestPath == prefix ||
+		strings.HasPrefix(requestPath, prefix+"/"))
 }
 
 func normalizeHost(host string) string {
@@ -164,10 +247,10 @@ func (f *Filter) IsCountMode() bool {
 
 // AllowedDomains returns the domains configured in allowlist mode (empty in denylist mode).
 func (f *Filter) AllowedDomains() []string {
-	if f.allowedDomains == nil {
+	if f.allowedEntries == nil {
 		return []string{}
 	}
-	return f.allowedDomains
+	return f.allowedEntries
 }
 
 // DeniedDomains returns the domains configured in denylist mode (empty in allowlist mode).

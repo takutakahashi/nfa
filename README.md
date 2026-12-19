@@ -1,6 +1,23 @@
 # nfa
 network filter for agent
 
+## HTTP path allowlist
+
+Use a hostname such as `example.com` to allow every path on that host. Use
+`example.com/API` to allow `/API` and paths below it, such as `/API/items`.
+Paths are case-sensitive, query strings do not affect matching, and a trailing
+slash on a rule is optional. Host wildcards also work with paths, for example
+`*.example.com/API`.
+
+Use the same entries in `--allowed-domains`, the allowlist `filter.domains` in
+YAML, or the `allowed` array sent to `POST /policy`. DNS resolution works for
+path-scoped hosts. Path-scoped rules apply to visible HTTP requests. HTTPS
+CONNECT and transparent TLS require a hostname-only rule or an applicable
+built-in bypass. An explicit path-scoped rule limits a built-in bypass host
+unless a hostname-only rule also allows it.
+
+Run the CLI scenario with `go build -o nfa . && ./e2e/http-path-allowlist.sh`.
+
 ## Persisting policy updates
 
 `POST /policy` updates the running proxy policy. To persist those updates to a
