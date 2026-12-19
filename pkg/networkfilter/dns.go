@@ -166,11 +166,12 @@ func (r *DNSResolver) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	}
 	q := req.Question[0]
 	host := normalizeHost(q.Name)
-	result := r.effectiveFilter().Check(host)
+	filter := r.effectiveFilter()
+	result := filter.CheckDNS(host)
 	if r.log != nil {
 		r.log.record(host, result)
 	}
-	if result == FilterResultBlocked && !r.effectiveFilter().IsCountMode() {
+	if result == FilterResultBlocked && !filter.IsCountMode() {
 		log.Printf("[nfa] DNS blocked: %s %s", host, dns.TypeToString[q.Qtype])
 		rcodeReply(w, req, dns.RcodeRefused)
 		return

@@ -62,7 +62,7 @@ var setupIPTables = networkfilter.SetupIPTables
 func init() {
 	proxyCmd.Flags().String("config", "", "Path to YAML config file")
 	proxyCmd.Flags().StringSlice("allowed-domains", nil,
-		"Domains to allow (allowlist mode). Also via NETWORK_FILTER_ALLOWED_DOMAINS.")
+		"Hosts and host/path prefixes to allow (allowlist mode). Also via NETWORK_FILTER_ALLOWED_DOMAINS.")
 	proxyCmd.Flags().StringSlice("denied-domains", nil,
 		"Domains to block (denylist mode). Also via NETWORK_FILTER_DENIED_DOMAINS.")
 	proxyCmd.Flags().Bool("deferred-policy", false,

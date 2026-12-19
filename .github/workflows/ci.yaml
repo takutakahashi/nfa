@@ -24,6 +24,9 @@ jobs:
       - name: Build
         run: go build -trimpath -ldflags="-s -w" -o nfa .
 
+      - name: Run HTTP path allowlist E2E
+        run: ./e2e/http-path-allowlist.sh
+
   docker:
     needs: test
     runs-on: ubuntu-latest

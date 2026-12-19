@@ -38,7 +38,8 @@ DNSMASQ_PID=$!
 
 nfa proxy \
   --with-setup \
-  --allowed-domains allowed.example,tcp.example \
+  --allowed-domains allowed.example,tcp.example/api \
+  --canary-domain network-sandbox-canary.invalid \
   --control-token control-secret \
   --dns-upstream 127.0.0.1:1053 \
   >/tmp/nfa.log 2>&1 &
@@ -76,6 +77,15 @@ if grep -q 'query.*blocked.example' /tmp/dnsmasq.log; then fail "blocked query r
 run_as_app "dig +short +time=2 +tries=1 @203.0.113.56 allowed.example A" >/dev/null
 allowed_queries=$(grep -c 'query.*allowed.example' /tmp/dnsmasq.log || true)
 [ "$allowed_queries" -eq 1 ] || fail "cache miss: upstream saw $allowed_queries allowed.example queries"
+
+# Apply a path-scoped rule through the real control API with iptables enabled.
+curl -fsS -H 'Authorization: Bearer control-secret' -H 'Content-Type: application/json' \
+  -d '{"allowed":["allowed.example","tcp.example/api","network-sandbox-canary.invalid/API"]}' \
+  http://127.0.0.1:3129/policy >/dev/null || fail "path policy update failed"
+allowed_path_status=$(run_as_app "curl -sS --max-time 5 --noproxy '' --proxy http://127.0.0.1:3128 -o /dev/null -w '%{http_code}' http://network-sandbox-canary.invalid/API/child")
+[ "$allowed_path_status" = "204" ] || fail "allowed path returned $allowed_path_status"
+blocked_path_status=$(run_as_app "curl -sS --max-time 5 --noproxy '' --proxy http://127.0.0.1:3128 -o /dev/null -w '%{http_code}' http://network-sandbox-canary.invalid/API-other")
+[ "$blocked_path_status" = "403" ] || fail "blocked path returned $blocked_path_status"
 
 # Sending UDP to a peer namespace must hit the default UDP REJECT rule.
 udp_before=$(iptables -t filter -L OUTPUT -n -v -x | awk '/REJECT.*udp/{print $1; exit}')
